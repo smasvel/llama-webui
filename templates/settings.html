@@ -76,18 +76,21 @@
             <p class="hint">
               Connects llama-web to the opencode.ai hosted model catalog (GPT/Gemini/GLM and
               more) through its OpenAI-compatible inference endpoint with your opencode.ai
-              API key. Models are discovered automatically; download and deletion stay
-              with the opencode.ai account. The key is stored encrypted in PostgreSQL under
+              API key. Models are discovered automatically from both the Go plan and
+              pay-as-you-go catalogs and shown together (models on both are labeled
+              accordingly); download and deletion stay with the opencode.ai account.
+              The key is stored encrypted in PostgreSQL under
               your own account (other users cannot read it) and only sent to opencode.ai.
               <strong>Test connection saves the selected plan and key.</strong>
-              Models appear in Chat, on the Models page, in agent assignment pickers, and in
-              Model tests immediately after a successful test. Failed checks show the
-              response returned by opencode.ai. Get a key at
+              The selected plan is the preferred route for models available on both
+              surfaces. Models appear in Chat, on the Models page, in agent assignment
+              pickers, and in Model tests immediately after a successful test. Failed checks
+              show the response returned by opencode.ai. Get a key at
               <code class="inline-code">https://opencode.ai/console</code>.
             </p>
             <div class="download-form">
               <label style="display:flex;flex-direction:column;gap:4px">
-                <span class="hint">Account plan</span>
+                <span class="hint">Preferred plan</span>
                 <select id="settings-opencode-plan" class="panel-input" aria-label="opencode.ai account plan">
                   <option value="go">OpenCode Go (subscription)</option>
                   <option value="payg">Pay-as-you-go (Console credits)</option>

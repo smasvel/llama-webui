@@ -267,5 +267,22 @@ class GeneratedOpenCodeConfigTests(unittest.TestCase):
             1048576)
 
 
+    @patch.object(help_data, "_opencode_inventory", return_value=[
+        {"id": "opencode/payg-only", "name": "PayG only", "plans": ["payg"],
+         "max_context_length": 65536, "output_tokens_limit": 8192},
+        {"id": "opencode/go-only", "name": "Go only", "plans": ["go"],
+         "max_context_length": 65536, "output_tokens_limit": 8192},
+        {"id": "opencode/shared", "name": "Shared", "plans": ["go", "payg"],
+         "max_context_length": 65536, "output_tokens_limit": 8192},
+    ])
+    @patch.object(help_data.settings_store, "get", return_value=None)
+    def test_generated_config_only_lists_models_on_the_preferred_plan(self, _get, _inventory):
+        cfg = json.loads(help_data.build_opencode_config(
+            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            {"llamacpp": ["local"]}, {}))
+        self.assertEqual(set(cfg["provider"]["opencode"]["models"]),
+                         {"payg-only", "shared"})
+
+
 if __name__ == "__main__":
     unittest.main()

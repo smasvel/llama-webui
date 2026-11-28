@@ -9,7 +9,10 @@
   let audioCtx = null;
   let micAnalyser = null;
   let recorder = null;
+  let recorderHeader = null;
   let chunks = [];
+  let preRollChunks = [];
+  let activeUtteranceChunks = [];
   let recording = false;
   let busy = false;
   let cooldownUntil = 0;
@@ -27,14 +30,16 @@
 
   // A person pauses between words and sentences. Never stop on the first quiet
   // frame: require a sustained pause after speech has actually started.
-  const VAD_SPEECH_RMS = 0.035;
-  const VAD_SILENCE_RMS = 0.018;
-  const VAD_SILENCE_MS = 900;
-  const VAD_MIN_SPEECH_MS = 450;
+  const VAD_SPEECH_RMS = 0.022;
+  const VAD_SILENCE_RMS = 0.014;
+  const VAD_SILENCE_MS = 1100;
+  const VAD_MIN_SPEECH_MS = 650;
+  const VAD_PREROLL_MS = 900;
   const VAD_MAX_UTTERANCE_MS = 15000;
   let speechStartedAt = 0;
   let silenceStartedAt = 0;
   let onsetFrames = 0;
+  let onsetStartedAt = 0;
   let bargeInSince = 0;
   let recognition = null;
   let liveTranscript = "";
@@ -131,17 +136,28 @@
     head.appendChild(close);
 
     const globe = el("div", "voice-globe");
-    globe.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true">
-      <circle cx="50" cy="50" r="42" fill="none" stroke="currentColor" stroke-width="2"/>
-      <ellipse cx="50" cy="50" rx="18" ry="42" fill="none" stroke="currentColor" stroke-width="1.5"/>
-      <ellipse cx="50" cy="50" rx="34" ry="42" fill="none" stroke="currentColor" stroke-width="1" opacity="0.65"/>
-      <ellipse cx="50" cy="50" rx="42" ry="16" fill="none" stroke="currentColor" stroke-width="1.5"/>
-      <ellipse cx="50" cy="50" rx="42" ry="31" fill="none" stroke="currentColor" stroke-width="1" opacity="0.65"/>
-    </svg>`;
+    globe.innerHTML = `<div class="voice-orbit-scene" aria-hidden="true">
+      <div class="voice-orbit voice-orbit-one"><span class="voice-orbit-dot"></span></div>
+      <div class="voice-orbit voice-orbit-two"><span class="voice-orbit-dot"></span></div>
+      <div class="voice-globe-core">
+        <svg viewBox="0 0 100 100"><defs>
+          <radialGradient id="voice-planet" cx="32%" cy="26%"><stop stop-color="#c5fff0"/><stop offset=".38" stop-color="#39c9b6"/><stop offset="1" stop-color="#126681"/></radialGradient>
+          <filter id="voice-glow"><feGaussianBlur stdDeviation="3" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <clipPath id="voice-clip"><circle cx="50" cy="50" r="39"/></clipPath>
+        </defs><circle class="voice-planet" cx="50" cy="50" r="39" fill="url(#voice-planet)"/>
+          <g clip-path="url(#voice-clip)" fill="none" stroke="#c4fff1" stroke-width="1.4" opacity=".68">
+            <path d="M4 47 Q22 38 39 44 T73 42 T105 46 M8 61 Q25 54 42 59 T77 58 T102 62 M20 25 Q35 34 31 48 T39 74 M63 11 Q54 29 66 43 T61 72 M83 24 Q70 35 80 50 T73 77"/>
+            <path d="M5 50h90M50 10v80" stroke-width=".7" opacity=".55"/>
+          </g><circle cx="50" cy="50" r="39" fill="none" stroke="#dcfff8" stroke-width="1.3" filter="url(#voice-glow)"/>
+        </svg><span class="voice-globe-shine"></span>
+      </div>
+      <div class="voice-bot voice-bot-one"><i class="voice-bot-antenna"></i><i class="voice-bot-eye eye-left"></i><i class="voice-bot-eye eye-right"></i><i class="voice-bot-mouth"></i></div>
+      <div class="voice-bot voice-bot-two"><i class="voice-bot-antenna"></i><i class="voice-bot-eye eye-left"></i><i class="voice-bot-eye eye-right"></i><i class="voice-bot-mouth"></i></div>
+      <div class="voice-bot voice-bot-three"><i class="voice-bot-antenna"></i><i class="voice-bot-eye eye-left"></i><i class="voice-bot-eye eye-right"></i><i class="voice-bot-mouth"></i></div>
+      <span class="voice-agent-link link-one"></span><span class="voice-agent-link link-two"></span>
+    </div>`;
     globe.style.cssText = "display:flex;align-items:center;justify-content:center;height:240px;" +
-      "color:#8fd9cf;background:radial-gradient(circle at 50% 45%,#1b3440,#101725 70%);";
-    globe.querySelector("svg").style.cssText = "width:170px;height:170px;transform-origin:center;" +
-      "animation:voice-globe-spin 12s linear infinite;";
+      "background:radial-gradient(ellipse at 50% 54%,rgba(27,74,88,.58),rgba(11,17,30,.2) 68%,transparent);overflow:hidden;";
     const status = el("p", "hint", "Connecting…");
     status.style.cssText = "margin:8px 10px 4px;min-height:1.2em;";
     const caption = el("p", "voice-float-caption", "");
@@ -209,16 +225,16 @@
 
   function animateGlobe() {
     if (!widget || !widget.globe) return;
-    const svg = widget.globe.querySelector("svg");
-    if (!svg) return;
+    const scene = widget.globe.querySelector(".voice-orbit-scene");
+    if (!scene) return;
     if (speaking) {
-      svg.style.animationDuration = "4s";
+      scene.style.setProperty("--voice-orbit-speed", "5s");
       widget.globe.style.filter = "drop-shadow(0 0 14px rgba(143,217,207,0.65))";
     } else if (busy) {
-      svg.style.animationDuration = "7s";
+      scene.style.setProperty("--voice-orbit-speed", "8s");
       widget.globe.style.filter = "drop-shadow(0 0 8px rgba(143,217,207,0.35))";
     } else {
-      svg.style.animationDuration = "16s";
+      scene.style.setProperty("--voice-orbit-speed", "13s");
       widget.globe.style.filter = "none";
     }
     if (globeTimer) clearTimeout(globeTimer);
@@ -586,35 +602,30 @@
 
   function startRecording() {
     if (recording || !stream) return;
-    speechStartedAt = Date.now();
+    speechStartedAt = onsetStartedAt || Date.now();
     silenceStartedAt = 0;
     onsetFrames = 0;
-    try {
-      recorder = new MediaRecorder(stream);
-      chunks = [];
-      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-      recorder.onstop = () => {
-        recording = false;
-        const spoken = stopLiveTranscription();
-        const blob = new Blob(chunks, { type: chunks[0]?.type || "audio/webm" });
-        if (blob.size) processUtterance(blob, spoken);
-      };
-      recorder.start();
-      recording = true;
-      startLiveTranscription();
-      recordTimer = setTimeout(stopRecording, VAD_MAX_UTTERANCE_MS);
-      setStatus("Listening…");
-    } catch (err) {
-      setStatus(`Microphone error: ${err.message}`);
-    }
+    activeUtteranceChunks = [
+      ...(recorderHeader ? [recorderHeader] : []),
+      ...preRollChunks.filter((part) => part.blob !== recorderHeader).map((part) => part.blob),
+    ];
+    preRollChunks = [];
+    recording = true;
+    startLiveTranscription();
+    recordTimer = setTimeout(stopRecording, VAD_MAX_UTTERANCE_MS);
+    setStatus("Listening…");
   }
 
   function stopRecording() {
     if (recordTimer) { clearTimeout(recordTimer); recordTimer = null; }
-    if (recorder && recording) {
-      cooldownUntil = Date.now() + 200;
-      recorder.stop();
-    }
+    if (!recording) return;
+    recording = false;
+    cooldownUntil = Date.now() + 200;
+    const spoken = stopLiveTranscription();
+    const utterance = activeUtteranceChunks;
+    activeUtteranceChunks = [];
+    const blob = new Blob(utterance, { type: utterance[0]?.type || "audio/webm" });
+    if (blob.size) processUtterance(blob, spoken);
   }
 
   function vadLoop() {
@@ -635,8 +646,18 @@
       bargeInSince = 0;
     }
     if (!speaking && !recording) {
-      onsetFrames = level > VAD_SPEECH_RMS ? onsetFrames + 1 : 0;
+      if (level > VAD_SPEECH_RMS) {
+        if (!onsetFrames) onsetStartedAt = now;
+        onsetFrames += 1;
+      } else {
+        onsetFrames = 0;
+        onsetStartedAt = 0;
+      }
       if (onsetFrames >= 2) startRecording();
+      else if (preRollChunks.length) {
+        const cutoff = Date.now() - VAD_PREROLL_MS;
+        preRollChunks = preRollChunks.filter((part) => part.at >= cutoff);
+      }
     } else if (recording) {
       if (level >= VAD_SILENCE_RMS) {
         silenceStartedAt = 0;
@@ -666,6 +687,23 @@
       micAnalyser = audioCtx.createAnalyser();
       micAnalyser.fftSize = 512;
       input.connect(micAnalyser);
+      recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (event) => {
+        if (!event.data.size) return;
+        // Keep MediaRecorder's EBML/WebM initialization segment for every turn.
+        // The rolling pre-roll intentionally drops old audio fragments, but the
+        // header is required to decode the remaining timestamped clusters.
+        if (!recorderHeader) recorderHeader = event.data;
+        const part = { blob: event.data, at: Date.now() };
+        if (recording) activeUtteranceChunks.push(event.data);
+        else {
+          preRollChunks.push(part);
+          const cutoff = Date.now() - VAD_PREROLL_MS;
+          preRollChunks = preRollChunks.filter((item) => item.at >= cutoff);
+        }
+      };
+      recorder.onstop = () => { recorder = null; };
+      recorder.start(200);
       widget = buildWidget();
       window.ChatApp?.setVoiceCallActive?.(true);
       button.setAttribute("aria-pressed", "true");
@@ -683,7 +721,18 @@
     if (recordTimer) { clearTimeout(recordTimer); recordTimer = null; }
     if (source) { try { source.stop(); } catch (_) {} }
     if (controller) controller.abort();
-    if (recorder && recording) recorder.stop();
+    // The recorder runs for the whole call (pre-roll), not just each utterance,
+    // so stop it regardless of whether a turn is currently being captured.
+    if (recorder) {
+      try { if (recorder.state !== "inactive") recorder.stop(); } catch (_) {}
+      recorder = null;
+    }
+    recorderHeader = null;
+    preRollChunks = [];
+    activeUtteranceChunks = [];
+    recording = false;
+    onsetFrames = 0;
+    onsetStartedAt = 0;
     if (stream) stream.getTracks().forEach((track) => track.stop());
     if (audioCtx) audioCtx.close();
     if (widget) widget.wrap.remove();

@@ -102,6 +102,10 @@ key derived from the database password and bound to each user id and credential 
 Each account has its own opencode.ai API key and personal Caddy LAN token; other users
 cannot read them. On upgrade, legacy plaintext tokens and the old global opencode.ai key
 are migrated into that table once and removed from their old locations.
+The opencode.ai model catalog is discovered from both the pay-as-you-go and
+OpenCode Go endpoints, so both sets of models are available in Chat, Models,
+agent pickers and model tests. The plan selected in Settings is the preferred
+route for models offered on both endpoints.
 
 Model metadata (name, publisher, size, quantisation and native context) is stored
 in PostgreSQL in `local_model_metadata`, not read from GGUF files at request time.
@@ -150,17 +154,25 @@ never retried or worked around, and skipped in favour of the next search result.
 ## Voice call
 
 Click the phone button in the Chat composer to open the voice call. A draggable
-panel shows a ChatGPT-style globe; the × button or the Chat phone button ends the
-call. There is no in-panel talk button — listening, transcription and replies are
-automatic.
+panel shows an animated globe with orbiting assistant indicators; the × button or
+the Chat phone button ends the call. There is no in-panel talk button — listening,
+transcription and replies are automatic.
+
+The browser keeps a short rolling pre-roll of microphone audio so the first words
+of an utterance are not clipped while speech onset is detected. It sends a turn
+only after a sustained pause following real speech, so pauses between words do not
+cut the recording short.
 
 - The call uses the model selected in Chat (local llama.cpp or opencode.ai). Change
   it in Chat before calling. A silent reply retries the selected model rather than
   switching models.
 - Speech recognition uses local faster-whisper as the primary source; browser live
-  transcription is only a fallback if local transcription fails. Whisper auto-detects
-  the language by default. Set `LLAMA_WEB_STT_LANGUAGE` (for example `hi`) to pin one,
-  and `LLAMA_WEB_STT_MODEL` to change the model (default `small`). English replies use
+  transcription is only a fallback if local transcription fails. The default model is
+  `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (downloaded into the voice cache on
+  first use); quiet speech and proper nouns are preserved with a lower VAD threshold
+  and wider padding. Whisper auto-detects the language by default. Set
+  `LLAMA_WEB_STT_LANGUAGE` (for example `hi`) to pin one, and `LLAMA_WEB_STT_MODEL` to
+  change the model. English replies use
   local Kokoro `af_heart`, with Piper as a fallback; Tamil uses the neural Piper Rasa
   Female voice, and Hindi uses Kokoro's Hindi voice. eSpeak NG (`ta`/`hi`) is only a
   last-resort fallback. Override the English voice with `LLAMA_WEB_TTS_VOICE`.

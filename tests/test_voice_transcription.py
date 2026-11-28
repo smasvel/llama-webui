@@ -1,7 +1,7 @@
 import io
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app
 
@@ -63,6 +63,28 @@ class VoiceTranscriptionRouteTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 502)
         self.assertIn("Whisper unavailable", response.json["error"])
+
+
+class LocalSpeechModelTests(unittest.TestCase):
+    def test_defaults_to_turbo_model_and_keeps_quiet_speech(self):
+        from llama_web.voice import stt as local_stt
+        model = Mock()
+        info = Mock(language="en", language_probability=0.98, duration=6.0)
+        model.transcribe.return_value = ([Mock(text=" Hello there.")], info)
+
+        with patch.dict("os.environ", {}, clear=True), \
+             patch.object(local_stt, "_get_model", return_value=model), \
+             patch.object(local_stt, "_to_wav", return_value=b"wav"):
+            text = local_stt.transcribe(b"audio")
+
+        self.assertEqual(text, "Hello there.")
+        self.assertEqual(local_stt._model_name(),
+                         "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
+        options = model.transcribe.call_args.kwargs
+        self.assertEqual(options["vad_parameters"]["threshold"], 0.35)
+        self.assertEqual(options["vad_parameters"]["speech_pad_ms"], 500)
+        self.assertEqual(options["language_detection_segments"], 3)
+        self.assertFalse(options["condition_on_previous_text"])
 
 
 if __name__ == "__main__":

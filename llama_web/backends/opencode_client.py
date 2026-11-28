@@ -30,40 +30,55 @@ _DEFAULT_BASE_URL = _DEFAULT_ROOT_URL + "/openai"
 _PREFIX = "opencode/"
 _USER_AGENT = "llama_web-local-webui/1.0 (OpenCode Console client)"
 
+# Both billing surfaces are discoverable with one key; the catalog shows models
+# from each, plus models advertised by both. The saved plan is the preferred
+# route for models that exist on both surfaces.
+_PLANS = ("payg", "go")
+_PLAN_LABELS = {"payg": "pay-as-you-go", "go": "Go plan"}
+
 
 def plan() -> str:
-    """Which billing surface requests hit: 'payg' (per-credit pay-as-you-go Console,
-    base …/inference/openai) or 'go' (OpenCode Go subscription, base …/inference/go/openai).
-    With the wrong plan selected, Go subscribers see HTTP 402 because pay-as-you-go
-    falls back to their unused credit balance."""
+    """Preferred billing surface: 'payg' (per-credit pay-as-you-go Console,
+    base …/inference/openai) or 'go' (OpenCode Go subscription, base
+    …/inference/go/openai). Used when a model exists on both surfaces."""
     value = (settings_store.get("opencode_api_plan") or "payg").strip().lower()
     return "go" if value == "go" else "payg"
 
 
-def _root_url() -> str:
-    """The …/inference root. An admin's explicit base-URL override wins and is
-    honored as-is (advanced use only); otherwise plan chooses the product path."""
-    override = (settings_store.get("opencode_api_base_url") or "").rstrip("/")
+def _override_url() -> str:
+    return (settings_store.get("opencode_api_base_url") or "").rstrip("/")
+
+
+def _root_url_for(plan_name: str) -> str:
+    """The …/inference root for one billing surface. An admin's explicit
+    base-URL override wins and is honored as-is (advanced use only); otherwise
+    the plan chooses the product path."""
+    override = _override_url()
     if override:
         return override
-    default_root = _DEFAULT_ROOT_URL
-    if plan() == "go":
-        return default_root + "/go/openai"
-    return default_root + "/openai"
+    if plan_name == "go":
+        return _DEFAULT_ROOT_URL + "/go/openai"
+    return _DEFAULT_ROOT_URL + "/openai"
+
+
+def _root_url() -> str:
+    """Root for the preferred plan (kept for callers without a model context)."""
+    return _root_url_for(plan())
 
 
 def base_url() -> str:
-    override = (settings_store.get("opencode_api_base_url") or "").rstrip("/")
-    if override:
-        return override
-    return _root_url()
+    return _root_url_for(plan())
 
 
-def _models_url() -> str:
-    """Model-list endpoint derived from the base: opencode.ai/inference/openai ->
-    opencode.ai/inference/v1/models, or with the Go plan …/inference/go/v1/models
-    (the documented discovery endpoints)."""
-    override = (settings_store.get("opencode_api_base_url") or "").rstrip("/")
+def base_url_for(plan_name: str) -> str:
+    """OpenAI-compatible base for a specific billing surface."""
+    return _root_url_for(plan_name)
+
+
+def _models_url_for(plan_name: str) -> str:
+    """Model-list endpoint for one billing surface: …/inference/v1/models for
+    pay-as-you-go, …/inference/go/v1/models for the Go plan."""
+    override = _override_url()
     if override:
         base = override
         marker = "/inference"
@@ -71,7 +86,42 @@ def _models_url() -> str:
         root = base if position < 0 else base[:position + len(marker)]
         return root + "/v1/models"
     root = _DEFAULT_ROOT_URL
-    return root + ("/go/v1/models" if plan() == "go" else "/v1/models")
+    return root + ("/go/v1/models" if plan_name == "go" else "/v1/models")
+
+
+def _models_url() -> str:
+    """Model-list endpoint for the preferred plan (kept for callers/tests)."""
+    return _models_url_for(plan())
+
+
+def _model_plans() -> dict[str, tuple[str, ...]]:
+    """Plan availability discovered with the current catalog, keyed by
+    namespaced model id. Empty when no catalog has been loaded."""
+    return _models_cache.get("plans", {}) if _models_cache.get("models") else {}
+
+
+def _plan_for_model(model: str) -> str:
+    """Which billing surface serves a model: the preferred plan when the model
+    is on both, otherwise the only surface that advertised it."""
+    key = f"{_PREFIX}{_served_id(model)}"
+    plans = _model_plans().get(key, ())
+    preferred = plan()
+    if preferred in plans:
+        return preferred
+    return plans[0] if plans else preferred
+
+
+def base_url_for_model(model: str) -> str:
+    """OpenAI-compatible base to use for a specific model id."""
+    return base_url_for(_plan_for_model(model))
+
+
+def _v1_url_for(plan_name: str) -> str:
+    return base_url_for(plan_name).rstrip("/") + "/v1"
+
+
+def _v1_url() -> str:
+    return _v1_url_for(plan())
 
 
 def _any_configured_key() -> str:
@@ -135,60 +185,103 @@ def _context_chain(item: dict):
 
 
 _MODELS_CACHE_SECONDS = 60.0
-_models_cache: dict = {'loaded_at': 0.0, 'models': []}
+_models_cache: dict = {'loaded_at': 0.0, 'models': [], 'plans': {}}
 _models_cache_lock = threading.Lock()
 
 
+def _plan_label(plans: set[str], model_id: str) -> str:
+    if str(model_id).endswith("-free"):
+        return "free"
+    if len(plans) > 1:
+        return "both plans"
+    return _PLAN_LABELS[next(iter(plans))]
+
+
 def list_models(user_id: str | None = None) -> list[dict]:
-    """Chat models served by opencode.ai — requires an API key. Without one there is
-    nothing to reach, so return an empty list (a backend being unconfigured is
-    normal, not an error); with a key, an upstream failure raises so the UI can
-    show the cause. Results are cached for a minute: listing is called on every
-    help/config snapshot build and must not turn into per-request upstream traffic."""
+    """Chat models served by opencode.ai — requires an API key. Both billing
+    surfaces are discovered (pay-as-you-go and OpenCode Go) and merged by model
+    id; the catalog labels each model with the plan(s) that serve it. Without a
+    key there is nothing to reach, so return an empty list (an unconfigured
+    backend is normal, not an error); with a key, an upstream failure raises so
+    the UI can show the cause. Results are cached for a minute: listing is
+    called on every help/config snapshot build and must not turn into
+    per-request upstream traffic."""
     if not api_key(user_id):
         return []
     with _models_cache_lock:
         cached, at = _models_cache['models'], _models_cache['loaded_at']
         if cached and time.monotonic() - at < _MODELS_CACHE_SECONDS:
             return copy.deepcopy(cached)
-    try:
-        response = requests.get(_models_url(), headers=_headers(user_id), timeout=15)
-        if response.status_code >= 400:
-            raise OpenCodeError(_http_error(response))
-        items = response.json().get("data", [])
-    except (requests.RequestException, ValueError, AttributeError) as exc:
+    catalogs: dict[str, list] = {}
+    first_error: Exception | None = None
+    for plan_name in _PLANS:
+        try:
+            response = requests.get(_models_url_for(plan_name), headers=_headers(user_id), timeout=15)
+            if response.status_code >= 400:
+                raise OpenCodeError(_http_error(response))
+            items = response.json().get("data", [])
+            if not isinstance(items, list):
+                raise ValueError("invalid model list")
+            catalogs[plan_name] = items
+        except (requests.RequestException, ValueError, AttributeError, OpenCodeError) as exc:
+            if first_error is None:
+                first_error = exc
+    if not catalogs:
         if cached:
             # Stale-list failure-safety: an upstream hiccup must not wipe known
             # models from every panel that consults this inventory.
             return copy.deepcopy(cached)
-        if isinstance(exc, requests.RequestException):
-            raise OpenCodeError(f"Could not reach opencode.ai at {_models_url()}: {exc}") from exc
-        raise OpenCodeError("opencode.ai returned an invalid model list.") from exc
-    models = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        model_id = item.get("id")
-        if not model_id or model_id.startswith("jev"):
-            # Jev models are structured evaluators, not chat models.
-            continue
-        name = item.get("name") or item.get("display_name")
-        context, output = _context_chain(item)
-        models.append({
-            "id": f"{_PREFIX}{model_id}",
-            "publisher": "opencode.ai",
-            "type": "llm",
-            "state": "loaded",
-            "quantization": "remote opencode.ai (" + ("free" if str(model_id).endswith("-free") else ("Go plan" if plan() == "go" else "pay-as-you-go")) + ")",
-            "externally_managed": True,
-            "deletable": False,
-            "max_context_length": context,
-            "configured_context_length": context,
-            "output_tokens_limit": output,
-            "name": name if isinstance(name, str) else model_id,
-        })
+        if isinstance(first_error, requests.RequestException):
+            raise OpenCodeError(
+                f"Could not reach opencode.ai at {_models_url_for(_PLANS[0])}: {first_error}"
+            ) from first_error
+        if isinstance(first_error, OpenCodeError):
+            raise first_error
+        raise OpenCodeError("opencode.ai returned an invalid model list.")
+    models: list[dict] = []
+    plans_by_id: dict[str, set[str]] = {}
+    index: dict[str, int] = {}
+    for plan_name in _PLANS:
+        for item in catalogs.get(plan_name, []):
+            if not isinstance(item, dict):
+                continue
+            model_id = item.get("id")
+            if not model_id or model_id.startswith("jev"):
+                # Jev models are structured evaluators, not chat models.
+                continue
+            key = f"{_PREFIX}{model_id}"
+            if key in index:
+                # A model on both surfaces keeps one catalog entry, labeled as
+                # available on both; its metadata comes from the first catalog.
+                plans = plans_by_id.setdefault(key, {plan_name})
+                plans.add(plan_name)
+                models[index[key]]["quantization"] = (
+                    "remote opencode.ai (" + _plan_label(plans, model_id) + ")")
+                continue
+            name = item.get("name") or item.get("display_name")
+            context, output = _context_chain(item)
+            plans = {plan_name}
+            plans_by_id[key] = plans
+            index[key] = len(models)
+            models.append({
+                "id": key,
+                "publisher": "opencode.ai",
+                "type": "llm",
+                "state": "loaded",
+                "quantization": "remote opencode.ai (" + _plan_label(plans, model_id) + ")",
+                "plans": sorted(plans),
+                "externally_managed": True,
+                "deletable": False,
+                "max_context_length": context,
+                "configured_context_length": context,
+                "output_tokens_limit": output,
+                "name": name if isinstance(name, str) else model_id,
+            })
     with _models_cache_lock:
-        _models_cache.update(loaded_at=time.monotonic(), models=models)
+        _models_cache.update(
+            loaded_at=time.monotonic(), models=models,
+            plans={key: tuple(sorted(value)) for key, value in plans_by_id.items()},
+        )
     return models
 
 
@@ -203,11 +296,6 @@ def verify_model(model: str, user_id: str | None = None) -> None:
         raise OpenCodeError(
             f"{model} is not currently served by opencode.ai. "
             "Check the model id against https://opencode.ai/models first.")
-
-
-def _v1_url() -> str:
-    """OpenAI-compatible chat base: the documented form appends /v1 to the OpenAI base."""
-    return base_url().rstrip("/") + "/v1"
 
 
 def chat_stream(
@@ -244,7 +332,7 @@ def chat_stream(
     headers['x-opencode-session'] = (session_id or uuid.uuid4().hex)[:120]
     try:
         with requests.post(
-            f"{_v1_url()}/chat/completions",
+            f"{_v1_url_for(_plan_for_model(model))}/chat/completions",
             json=model_test_profiles.apply(payload, "opencode"),
             headers=headers,
             stream=True,

@@ -1670,7 +1670,7 @@ def openai_compatible_api():
             body = json.dumps(payload).encode()
         except (ValueError, TypeError):
             pass
-        url = f"{zen.base_url().rstrip('/')}/v1/chat/completions"
+        url = f"{zen.base_url_for_model(model_id).rstrip('/')}/v1/chat/completions"
         upstream_headers = {
             "Authorization": f"Bearer {zen.api_key()}",
             "Content-Type": request.headers.get("Content-Type", "application/json"),
@@ -2970,7 +2970,7 @@ def _test_connection(target):
         # OpenAI base (…/inference/openai → …/inference/v1), so direct chat
         # completions use the documented OpenAI-shaped path.
         model = zen._served_id(model)
-        base = zen.base_url().rstrip('/')
+        base = zen.base_url_for_model(model).rstrip('/')
     key = (zen.api_key(session.get("user_id")) if backend == 'opencode'
            else client.api_key())
     headers = {'X-llama_web-Client': 'model-tests'}
@@ -5457,37 +5457,56 @@ def _test_lemonade(base_url: str, api_key: str | None) -> tuple[bool, str]:
 
 
 def _test_opencode(base_url: str, api_key: str | None, plan: str = "payg") -> tuple[bool, str]:
-    """Connection test for the opencode.ai backend: verify the key is accepted by
-    fetching the opencode.ai model list. The supplied (unsaved) values are tested first so
-    the admin sees the result of what they typed."""
+    """Connection test for the opencode.ai backend: verify the key against both
+    billing surfaces so the catalog can show Go plan and pay-as-you-go models.
+    An explicit base-URL override is tested as-is (advanced use only). The
+    supplied (unsaved) values are tested first so the admin sees the result of
+    what they typed."""
     if not api_key:
         return False, ("Paste your opencode.ai API key first "
                        "(get one at https://opencode.ai/console).")
-    models_url = base_url.rstrip("/")
+    normalized = base_url.rstrip("/")
     marker = "/inference"
-    position = models_url.find(marker)
-    root = models_url if position < 0 else models_url[:position + len(marker)]
-    models_url = root + ("/go/v1/models" if plan == "go" else "/v1/models")
-    try:
-        response = requests.get(models_url, headers={"Authorization": f"Bearer {api_key}"}, timeout=15)
-        if response.status_code >= 400:
-            detail = (response.text or "").strip()
-            if api_key and detail:
-                detail = detail.replace(api_key, "[redacted]")
-            if detail:
-                detail = detail[:500]
-                return False, f"opencode.ai responded with HTTP {response.status_code}: {detail}"
-            return False, f"opencode.ai responded with HTTP {response.status_code} (empty response body)."
-        items = response.json().get("data", [])
-    except requests.RequestException as exc:
-        return False, f"Could not reach opencode.ai: {exc}"
-    except (ValueError, AttributeError):
-        return False, "opencode.ai returned an invalid model list."
-    if not isinstance(items, list) or not items:
-        return False, "opencode.ai returned no models for this key."
-    ids = [str((item or {}).get("id")) for item in items[:3] if isinstance(item, dict)]
-    return True, (f"Connected — key accepted, {len(items)} opencode.ai models available"
-                  + (f" ({', '.join(i for i in ids if i)}…)" if ids else ""))
+    position = normalized.find(marker)
+    root = normalized if position < 0 else normalized[:position + len(marker)]
+    default_root = "https://opencode.ai/inference"
+    if normalized in _OPENCODE_DEFAULT_BASE_URLS or normalized == default_root:
+        urls = [(root + "/v1/models", "pay-as-you-go"), (root + "/go/v1/models", "Go plan")]
+    else:
+        urls = [(root + "/v1/models", "custom endpoint")]
+    notes: list[str] = []
+    succeeded = 0
+    total = 0
+    samples: list[str] = []
+    for url, label in urls:
+        try:
+            response = requests.get(url, headers={"Authorization": f"Bearer {api_key}"}, timeout=15)
+            if response.status_code >= 400:
+                detail = (response.text or "").strip().replace(api_key, "[redacted]")[:500]
+                notes.append(f"{label}: HTTP {response.status_code}" + (f": {detail}" if detail else ""))
+                continue
+            items = response.json().get("data", [])
+            if not isinstance(items, list) or not items:
+                notes.append(f"{label}: no models")
+                continue
+            succeeded += 1
+            total += len(items)
+            samples.extend(str((item or {}).get("id")) for item in items[:2]
+                           if isinstance(item, dict) and (item or {}).get("id"))
+        except requests.RequestException as exc:
+            notes.append(f"{label}: {exc}")
+        except (ValueError, AttributeError):
+            notes.append(f"{label}: invalid model list")
+    summary = "; ".join(notes) if notes else ""
+    if not succeeded:
+        return False, ("opencode.ai: " + summary if summary
+                       else "opencode.ai returned no models for this key.")
+    message = f"Connected — key accepted, {total} opencode.ai catalog entries across {succeeded} surface(s)"
+    if samples:
+        message += f" ({', '.join(samples[:4])}…)"
+    if summary:
+        message += f" — {summary}"
+    return True, message
 
 
 def _test_ondemand_openai(base_url: str, api_key: str | None, label: str, load_hint: str) -> tuple[bool, str]:

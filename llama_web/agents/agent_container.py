@@ -230,7 +230,8 @@ class _ModelProxyHandler(BaseHTTPRequestHandler):
             if proxy.get('provider_id') == 'opencode':
                 try:
                     from llama_web.backends import opencode_client as zen
-                    base_url = zen.base_url().rstrip('/') + '/v1'
+                    base_url = zen.base_url_for_model(
+                        proxy.get('model_id') or request_body.get('model') or '').rstrip('/') + '/v1'
                 except Exception:
                     pass
             response = requests.request(self.command, base_url+suffix,

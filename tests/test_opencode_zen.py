@@ -24,7 +24,7 @@ class _StreamingResponse:
 class OpenCodeClientTests(unittest.TestCase):
     def setUp(self):
         # Each test must exercise a cold model-list cache.
-        zen._models_cache.update(loaded_at=0.0, models=[])
+        zen._models_cache.update(loaded_at=0.0, models=[], plans={})
 
     @patch.object(zen.settings_store, "get", return_value=None)
     @patch.object(zen, "api_key", return_value="{from_test_user}")
@@ -45,7 +45,7 @@ class OpenCodeClientTests(unittest.TestCase):
         self.assertTrue(models[0]["externally_managed"])
         self.assertFalse(models[0]["deletable"])
         # Structured evaluator models (Jev) are not chat models and are skipped.
-        zen._models_cache.update(loaded_at=0.0, models=[])
+        zen._models_cache.update(loaded_at=0.0, models=[], plans={})
         response.json.return_value = {"data": [{"id": "jev-1.13"}]}
         self.assertEqual(zen.list_models(), [])
 
@@ -166,6 +166,85 @@ class OpenCodeClientTests(unittest.TestCase):
     def test_401_error_points_at_the_key(self):
         response = Mock(status_code=401, text="", json=Mock(side_effect=ValueError()))
         self.assertIn("check the API key in Settings", zen._http_error(response))
+
+
+    @patch.object(zen.settings_store, "get", return_value=None)
+    @patch.object(zen, "api_key", return_value="{from_test_user}")
+    @patch.object(zen.requests, "get")
+    def test_lists_both_plans_and_labels_availability(self, get, _key, _setting):
+        def response(ids):
+            mock = Mock(status_code=200)
+            mock.json.return_value = {"data": [{"id": mid, "name": mid} for mid in ids]}
+            return mock
+
+        def side_effect(url, **_kwargs):
+            if url.endswith("/go/v1/models"):
+                return response(["shared-model", "go-only"])
+            return response(["shared-model", "payg-only"])
+
+        get.side_effect = side_effect
+
+        models = zen.list_models()
+        by_id = {item["id"]: item for item in models}
+
+        self.assertEqual(set(by_id), {"opencode/shared-model", "opencode/go-only",
+                                      "opencode/payg-only"})
+        self.assertEqual(by_id["opencode/shared-model"]["quantization"],
+                         "remote opencode.ai (both plans)")
+        self.assertEqual(by_id["opencode/go-only"]["quantization"],
+                         "remote opencode.ai (Go plan)")
+        self.assertEqual(by_id["opencode/payg-only"]["quantization"],
+                         "remote opencode.ai (pay-as-you-go)")
+        self.assertEqual({call.args[0] for call in get.call_args_list},
+                         {"https://opencode.ai/inference/v1/models",
+                          "https://opencode.ai/inference/go/v1/models"})
+
+    @patch.object(zen.settings_store, "get", return_value=None)
+    @patch.object(zen, "api_key", return_value="{from_test_user}")
+    @patch.object(zen.requests, "get")
+    @patch.object(zen.requests, "post")
+    def test_go_only_model_routes_to_go_endpoint(self, post, get, _key, _setting):
+        payg = Mock(status_code=200)
+        payg.json.return_value = {"data": [{"id": "payg-model"}]}
+        go = Mock(status_code=200)
+        go.json.return_value = {"data": [{"id": "go-only"}]}
+        get.side_effect = lambda url, **_kwargs: go if "/go/v1/models" in url else payg
+        post.return_value = _StreamingResponse([b"data: [DONE]"])
+
+        zen.list_models()
+        list(zen.chat_stream([{"role": "user", "content": "hi"}], "opencode/go-only"))
+
+        self.assertIn("/inference/go/openai/v1/chat/completions", post.call_args.args[0])
+
+    @patch.object(zen.settings_store, "get", side_effect=lambda key:
+                  "go" if key == "opencode_api_plan" else None)
+    @patch.object(zen, "api_key", return_value="{from_test_user}")
+    @patch.object(zen.requests, "get")
+    @patch.object(zen.requests, "post")
+    def test_shared_model_uses_preferred_plan(self, post, get, _key, _setting):
+        shared = Mock(status_code=200)
+        shared.json.return_value = {"data": [{"id": "shared"}]}
+        get.return_value = shared
+        post.return_value = _StreamingResponse([b"data: [DONE]"])
+
+        zen.list_models()
+        list(zen.chat_stream([{"role": "user", "content": "hi"}], "opencode/shared"))
+
+        self.assertIn("/inference/go/openai/v1/chat/completions", post.call_args.args[0])
+
+    @patch.object(zen.settings_store, "get", return_value=None)
+    @patch.object(zen, "api_key", return_value="{from_test_user}")
+    @patch.object(zen.requests, "get")
+    def test_one_failing_surface_still_lists_the_other(self, get, _key, _setting):
+        payg = Mock(status_code=200)
+        payg.json.return_value = {"data": [{"id": "payg-only"}]}
+        get.side_effect = lambda url, **_kwargs: (
+            Mock(status_code=401, text="", json=Mock(side_effect=ValueError()))
+            if "/go/v1/models" in url else payg)
+
+        models = zen.list_models()
+
+        self.assertEqual([item["id"] for item in models], ["opencode/payg-only"])
 
 
 if __name__ == "__main__":

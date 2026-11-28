@@ -526,7 +526,13 @@ def build_opencode_config(ip, token, ports, chat_by_be, loaded_by_be, default_ov
     console_inventory = _opencode_inventory()
     if console_inventory:
         console_models = {}
+        preferred_plan = zen.plan()
         for item in console_inventory:
+            item_plans = item.get("plans") or ()
+            if item_plans and preferred_plan not in item_plans:
+                # The chat catalog shows both billing surfaces, but this config
+                # uses one endpoint; do not advertise models the other surface serves.
+                continue
             context = item.get("configured_context_length") or item.get("max_context_length")
             if not (isinstance(context, int) and context > 0):
                 # Conservative floor: Console models are typically >>65K; the model-list

@@ -1,12 +1,16 @@
 """Local speech-to-text with faster-whisper (no cloud, no Lemonade)."""
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
 
 class VoiceError(RuntimeError):
     pass
@@ -18,9 +22,22 @@ _AV_PATCHED = False
 _CACHE_DIR = Path(os.environ.get(
     "LLAMA_WEB_VOICE_DIR", str(Path.home() / ".local/share/llama-web/voice")))
 
+# large-v3-turbo keeps large-v3's word accuracy at a fraction of its CPU cost.
+# Override with LLAMA_WEB_STT_MODEL if a different local model is preferred.
+_DEFAULT_MODEL = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+
+# The stock Silero VAD settings drop quiet words and accented speech. A lower
+# threshold plus wider padding keeps clause boundaries without inventing text.
+_VAD_PARAMETERS = {
+    "threshold": 0.35,
+    "min_speech_duration_ms": 150,
+    "min_silence_duration_ms": 1000,
+    "speech_pad_ms": 500,
+}
+
 
 def _model_name() -> str:
-    return os.environ.get("LLAMA_WEB_STT_MODEL", "small")
+    return os.environ.get("LLAMA_WEB_STT_MODEL", _DEFAULT_MODEL)
 
 
 def _patch_av_compatibility():
@@ -93,12 +110,24 @@ def transcribe(audio_bytes: bytes, filename: str | None = None,
         handle.write(wav)
         handle.flush()
         try:
-            options = {"beam_size": 5, "vad_filter": True,
-                       "condition_on_previous_text": False}
+            options = {
+                "beam_size": 5,
+                "vad_filter": True,
+                "vad_parameters": dict(_VAD_PARAMETERS),
+                "condition_on_previous_text": False,
+                # Auto-detection on a single 30s chunk mislabels accented speech;
+                # sample a few chunks before committing to a language.
+                "language_detection_segments": 3,
+            }
             if language:
                 options["language"] = language
-            segments, _info = _get_model().transcribe(handle.name, **options)
+            segments, info = _get_model().transcribe(handle.name, **options)
             text = " ".join(segment.text.strip() for segment in segments if segment.text.strip())
         except Exception as exc:
             raise VoiceError(f"Local transcription failed: {exc}") from exc
+    logger.info(
+        "LOCAL_STT model=%s lang=%s probability=%.2f duration_s=%.1f text_chars=%d",
+        _model_name(), info.language, info.language_probability,
+        info.duration, len(text),
+    )
     return text.strip()
