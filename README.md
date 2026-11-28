@@ -85,6 +85,14 @@ models are available as an optional online backend.
 
 The session cookie is named `llama_web_session_18474_v3`.
 
+## Database isolation
+
+llama-web has a dedicated PostgreSQL 18 container, database, port and Docker
+volume. Its connection configuration is only read from
+`~/.config/llama-web/database.env`. The application rejects PostgreSQL URLs that
+do not target `postgres@127.0.0.1:18472/llama-web`. Repository `.env` files and
+other local PostgreSQL instances are never used by llama-web.
+
 ## Installation
 
 ### Linux (systemd)

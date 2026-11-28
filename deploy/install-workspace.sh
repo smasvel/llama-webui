@@ -55,12 +55,15 @@ for key in engine-key session-key; do
   [[ -s "$conf/$key" ]] || (umask 077; set -C; openssl rand -hex 32 > "$conf/$key")
 done
 
-# The app reads DATABASE_URL from .env next to the installed package.
+# Keep the database address alongside the llama-web secrets.  The app reads this
+# before any repository .env, which prevents a legacy checkout from redirecting
+# the service to another application's database.
 db_password=$(cat "$conf/postgres-password")
-cat > "$dst/.env" <<EOF
-DATABASE_URL=postgresql://postgres:${db_password}@127.0.0.1:18472/llama-web
+db_password_uri=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.stdin.read().strip(), safe=""))' <<<"$db_password")
+cat > "$conf/database.env" <<EOF
+DATABASE_URL=postgresql://postgres:${db_password_uri}@127.0.0.1:18472/llama-web
 EOF
-chmod 600 "$dst/.env"
+chmod 600 "$conf/database.env"
 
 # Copy the application and everything it imports at runtime (the old installer
 # copied only app.py and static files, so the installed app could not import

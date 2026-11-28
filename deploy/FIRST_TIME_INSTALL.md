@@ -20,6 +20,15 @@ The app listens on 18474 through `PORT=18474` in `llama-web.service`. The sessio
 cookie is named `llama_web_session_18474_v3`; the port and generation make logins
 independent of other local installs and of cookies left by older builds.
 
+## Database isolation rule
+
+llama-web uses only the PostgreSQL container defined in
+`deploy/compose.postgres.yaml`. Its private connection file is
+`~/.config/llama-web/database.env`, with a target fixed to
+`postgres@127.0.0.1:18472/llama-web`. The application rejects every other
+PostgreSQL target. Do not place a llama-web database URL in the repository `.env`
+file and do not point this connection at another application's database.
+
 ## Install
 
 Run as your regular user (never as root):

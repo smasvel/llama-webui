@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import tempfile
 import uuid
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 import psycopg
@@ -13,7 +14,11 @@ from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / 'data'
-load_dotenv(ROOT / '.env')
+# Hard isolation boundary. llama-web only reads its database address from its
+# private configuration directory. Repository .env files are deliberately never
+# consulted because they can belong to a different application on the same host.
+CONFIG_DIR = Path(os.environ.get('LLAMA_WEB_CONFIG_DIR', Path.home() / '.config' / 'llama-web'))
+load_dotenv(CONFIG_DIR / 'database.env')
 SCHEMA_PATH = Path(__file__).resolve().parent / 'database_schema.sql'
 
 
@@ -33,7 +38,20 @@ def row_factory(cursor):
 def connect(*, autocommit=False):
     url = os.environ.get('DATABASE_URL')
     if not url:
-        raise RuntimeError('DATABASE_URL is required. Start the PostgreSQL Compose service and configure .env.')
+        raise RuntimeError('DATABASE_URL is required. Start the llama-web PostgreSQL service and configure database.env.')
+    try:
+        parsed = urlsplit(url)
+        valid_target = (
+            parsed.scheme in {'postgresql', 'postgres'}
+            and parsed.username == 'postgres'
+            and parsed.hostname in {'127.0.0.1', 'localhost', '::1'}
+            and parsed.port == 18472
+            and parsed.path == '/llama-web'
+        )
+    except ValueError:
+        valid_target = False
+    if not valid_target:
+        raise RuntimeError('llama-web requires its dedicated PostgreSQL database on port 18472.')
     schema = os.environ.get('LLAMA_WEB_DATABASE_SCHEMA', 'public')
     if not re.fullmatch(r'[a-z_][a-z0-9_]*', schema):
         raise ValueError('Invalid LLAMA_WEB_DATABASE_SCHEMA')

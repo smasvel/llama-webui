@@ -5,6 +5,7 @@ After=llama-web-engine.service
 
 [Service]
 Environment=PORT=18474
+EnvironmentFile=-%h/.config/llama-web/database.env
 WorkingDirectory=%h/.local/share/llama-web
 ExecStart=%h/.local/share/llama-web/.venv/bin/python %h/.local/share/llama-web/app.py
 Restart=on-failure
