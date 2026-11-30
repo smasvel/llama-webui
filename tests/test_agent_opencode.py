@@ -9,6 +9,7 @@ from llama_web.agents import agent_container
 from llama_web.agents.agent_container import ContainerOpenCode, _ModelProxy, _system_ca_bundle
 import tempfile
 from pathlib import Path
+from tools import test_credentials
 
 
 class OpenCodeAdapterTests(unittest.TestCase):
@@ -116,11 +117,11 @@ class ContainerRecoveryTests(unittest.TestCase):
     def test_hosted_relay_uses_current_plan_and_key(self):
         client = ContainerOpenCode('/tmp/llama_web-agent-test')
         old = {'provider': {'opencode': {'models': {'model': {}}, 'options': {
-            'baseURL': 'https://example.com/previous/v1', 'apiKey': '{from_test_user}',
+            'baseURL': 'https://example.com/previous/v1', 'apiKey': test_credentials.fixture("old_api_key"),
         }}}}
         current = copy.deepcopy(old)
         current['provider']['opencode']['options'] = {
-            'baseURL': 'https://example.com/current/v1', 'apiKey': '{from_test_user}',
+            'baseURL': 'https://example.com/current/v1', 'apiKey': test_credentials.fixture("current_api_key"),
         }
         with patch('llama_web.agents.agent_container.parse_jsonc', return_value=old), \
              patch('llama_web.agents.agent_container._generated_model_config', return_value=current):
@@ -134,7 +135,7 @@ class ContainerRecoveryTests(unittest.TestCase):
         config = {'provider': {'kobold': {
             'models': {'kobold-model': {'limit': {'context': 8192},
                                         'capabilities': {'tools': False}}},
-            'options': {'baseURL': 'https://kobold.example/v1', 'apiKey': '{from_test_user}'},
+            'options': {'baseURL': 'https://kobold.example/v1', 'apiKey': test_credentials.fixture("test_api_key")},
         }}}
         with patch('llama_web.agents.agent_container.parse_jsonc', return_value=config), \
              patch('llama_web.agents.agent_container._generated_model_config', return_value=None):
@@ -191,7 +192,7 @@ class ContainerRecoveryTests(unittest.TestCase):
     def test_endpoint_refreshes_container_host_port(self):
         with tempfile.TemporaryDirectory() as directory:
             client = ContainerOpenCode(directory)
-            info = {'password': '{from_test_user}', 'port': 43000, 'model_proxy': {}}
+            info = {'password': test_credentials.fixture("{from_test_user}"), 'port': 43000, 'model_proxy': {}}
             with patch.object(client, '_make_proxy'), \
                  patch.object(client, '_docker', side_effect=['true', '127.0.0.1:43001']), \
                  patch.object(client, '_write_runtime') as write_runtime:
@@ -230,12 +231,12 @@ class ContainerRecoveryTests(unittest.TestCase):
         existing = {'tool_policy_version': agent_container.TOOL_POLICY_VERSION,
                     'model': {'providerID': 'lemonade', 'id': 'model'},
                     'model_proxy': {'base_url': 'http://127.0.0.1:13305/v1',
-                                    'api_key': '{from_test_user}', 'headers': {}, 'verify_tls': True},
+                                    'api_key': test_credentials.fixture("short_key"), 'headers': {}, 'verify_tls': True},
                     'opencode_config': {'provider': {'lemonade': {'options': {'apiKey': 'old'}}}}}
         job = {'model': {'providerID': 'lemonade', 'id': 'model'}}
         config = {'provider': {'lemonade': {'options': {'apiKey': 'new'}}}}
         proxy_info = {'base_url': 'http://127.0.0.1:13305/v1',
-                      'api_key': '{from_test_user}', 'headers': {}, 'verify_tls': True}
+                      'api_key': test_credentials.fixture("short_key"), 'headers': {}, 'verify_tls': True}
         self.assertTrue(ContainerOpenCode._can_reuse_container(existing, job, config, proxy_info))
 
     @patch('llama_web.core.help_data.compaction_settings',
@@ -346,7 +347,7 @@ class ContainerRecoveryTests(unittest.TestCase):
             task_id = 'a'*32
             from llama_web.agents import agent_store
             from llama_web.storage import users_store
-            user = users_store.create_user('runtime-test-' + task_id, '{from_test_user}', 'admin')
+            user = users_store.create_user('runtime-test-' + task_id, test_credentials.fixture("test_password"), 'admin')
             self.addCleanup(users_store.delete_user, user['id'])
             agent_store.save_task({'id':task_id,'owner':user['id'],'updated_at':0})
             client._write_runtime(name, {'task_id':task_id,'container':name,'model_proxy':{'verify_tls':True}})

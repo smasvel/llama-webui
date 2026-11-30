@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from llama_web.core import help_data
+from tools import test_credentials
 
 
 class CertificateHelpTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class TailscaleHelpTests(unittest.TestCase):
                   "true" if key == "opencode_compaction_auto" else None)
     def test_auto_compaction_defaults_on_and_can_be_disabled(self, _get):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["Muse"]}, {}))
         self.assertTrue(cfg["compaction"]["auto"])
 
@@ -41,13 +42,13 @@ class TailscaleHelpTests(unittest.TestCase):
                   "false" if key == "opencode_compaction_auto" else None)
     def test_auto_compaction_can_be_disabled_explicitly(self, _get):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["Muse"]}, {}))
         self.assertFalse(cfg["compaction"]["auto"])
 
     def test_help_context_uses_loaded_size_instead_of_supported_maximum(self):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["large", "small"]}, {},
             ctx_by_model={("llamacpp", "large"): 8192, ("llamacpp", "small"): 8192},
             ))
@@ -58,7 +59,7 @@ class TailscaleHelpTests(unittest.TestCase):
     @patch.object(help_data.settings_store, "get", side_effect=lambda key: None)
     def test_compaction_budget_uses_loaded_context_for_any_model(self, _get):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["arbitrary-large-context-model"]}, {},
             ctx_by_model={("llamacpp", "arbitrary-large-context-model"): 32768}))
         entry = cfg["provider"]["llamacpp"]["models"]["arbitrary-large-context-model"]
@@ -69,7 +70,7 @@ class TailscaleHelpTests(unittest.TestCase):
     @patch.object(help_data.settings_store, "get", return_value=None)
     def test_compaction_budget_uses_selected_model_loaded_context(self, _get):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["large-model", "small-model", "tiny-model"]},
             {"llamacpp": ["large-model"]},
             ctx_by_model={("llamacpp", "large-model"): 65536,
@@ -85,7 +86,7 @@ class TailscaleHelpTests(unittest.TestCase):
     @patch.object(help_data.settings_store, "get", return_value=None)
     def test_compaction_scales_to_a_larger_hosted_model_window(self, _get, _inventory):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["local-65k"]}, {},
             ctx_by_model={("llamacpp", "local-65k"): 65536}))
         hosted = cfg["provider"]["opencode"]["models"]["hy4-flash-free"]["limit"]
@@ -107,7 +108,7 @@ class TailscaleHelpTests(unittest.TestCase):
         for model in ('Muse-Glimmer-30B-GGUF', 'GLM-4.7-Flash-GGUF'):
             with self.subTest(model=model):
                 cfg = json.loads(help_data.build_opencode_config(
-                    '203.0.113.10', '{from_test_user}', help_data._DEFAULT_PORTS,
+                    '203.0.113.10', test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
                     {'llamacpp': [model]}, {}, network_label='Tailscale',
                     ctx_by_model={('llamacpp', model): 4096}))
                 self.assertEqual(cfg['provider']['llamacpp']['models'][model]['limit'],
@@ -119,7 +120,7 @@ class TailscaleHelpTests(unittest.TestCase):
                   '32768' if key == 'opencode_compaction_buffer' else None)
     def test_mixed_backend_compaction_uses_selected_default_model_window(self, _get):
         cfg = json.loads(help_data.build_opencode_config(
-            '203.0.113.10', '{from_test_user}', help_data._DEFAULT_PORTS,
+            '203.0.113.10', test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {'llamacpp': ['Muse', 'small']}, {},
             ctx_by_model={('llamacpp', 'Muse'): 65536, ('llamacpp', 'small'): 4096}))
         self.assertEqual(cfg['compaction'],
@@ -127,7 +128,7 @@ class TailscaleHelpTests(unittest.TestCase):
 
     def test_continue_uses_saved_context_over_backend_default(self):
         result = help_data.build_continue_yaml(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["Muse-Glimmer-30B-GGUF"]}, [], network_label="Tailscale",
             ctx_by_model={("llamacpp", "Muse-Glimmer-30B-GGUF"): 131072})
         self.assertIn("contextLength: 131072", result)
@@ -190,7 +191,7 @@ class OpenCodeConsoleConfigTests(unittest.TestCase):
     @patch.object(help_data.settings_store, "get", return_value=None)
     def test_generated_config_uses_the_current_gateway_port(self, _setting):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["local-model"]}, {}))
         self.assertEqual(cfg["provider"]["llamacpp"]["options"]["baseURL"],
                          "https://203.0.113.10:18471/v1")
@@ -199,7 +200,7 @@ class OpenCodeConsoleConfigTests(unittest.TestCase):
     @patch.object(help_data.zen, "api_key", return_value="")
     def test_console_providers_absent_without_a_key(self, _key, _setting):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["Muse"]}, {},
             ctx_by_model={("llamacpp", "Muse"): 65536}))
         self.assertNotIn("opencode", cfg["provider"])
@@ -208,10 +209,10 @@ class OpenCodeConsoleConfigTests(unittest.TestCase):
     @patch.object(help_data.zen, "list_models", return_value=[
         {"id": "opencode/glm-5.3", "name": "GLM 5.3",
          "configured_context_length": 200000, "output_tokens_limit": 32768}])
-    @patch.object(help_data.zen, "api_key", return_value="{from_test_user}")
+    @patch.object(help_data.zen, "api_key", return_value=test_credentials.fixture("test_api_key"))
     def test_console_provider_uses_key_placeholder_windows_and_output(self, _key, _models, _setting):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": []}, {}))
         provider = cfg["provider"]["opencode"]
         self.assertEqual(provider["options"]["baseURL"],
@@ -223,10 +224,10 @@ class OpenCodeConsoleConfigTests(unittest.TestCase):
     @patch.object(help_data.settings_store, "get", return_value=None)
     @patch.object(help_data.zen, "list_models",
                   return_value=[{"id": "opencode/x", "configured_context_length": None}])
-    @patch.object(help_data.zen, "api_key", return_value="{from_test_user}")
+    @patch.object(help_data.zen, "api_key", return_value=test_credentials.fixture("test_api_key"))
     def test_console_unknown_context_falls_back_to_safe_floor(self, _key, _models, _setting):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS, {}, {}))
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS, {}, {}))
         entry = cfg["provider"]["opencode"]["models"]["x"]
         self.assertEqual(entry["limit"]["context"], 65536)
         self.assertLessEqual(entry["limit"]["output"], 65536 // 4)
@@ -238,9 +239,9 @@ class GeneratedOpenCodeConfigTests(unittest.TestCase):
          "state": "loaded", "loaded_context_length": 16384},
     ])
     def test_config_contains_bearer_key_and_base_url(self, _models):
-        text = help_data.build_opencode_jsonc("192.0.2.10", 18474, "{from_test_user}", "local")
+        text = help_data.build_opencode_jsonc("192.0.2.10", 18474, test_credentials.fixture("test_api_key"), "local")
         self.assertIn("https://192.0.2.10:18474/v1", text)
-        self.assertIn('"apiKey": "{from_test_user}"', text)
+        self.assertIn(json.dumps(test_credentials.fixture("test_api_key")), text)
         self.assertIn('"X-llama_web-Client": "opencode"', text)
         self.assertIn("llamacpp/qwen.gguf", text)
 
@@ -258,7 +259,7 @@ class GeneratedOpenCodeConfigTests(unittest.TestCase):
          "max_context_length": 1048576, "output_tokens_limit": 65536},
     ])
     def test_generated_config_uses_online_compaction_budgets(self, _models, _settings):
-        text = help_data.build_opencode_jsonc("192.0.2.10", 18474, "{from_test_user}")
+        text = help_data.build_opencode_jsonc("192.0.2.10", 18474, test_credentials.fixture("test_api_key"))
         config = json.loads(help_data.strip_jsonc(text))
         self.assertEqual(config["compaction"], {
             "auto": True, "keep": {"tokens": 524288}, "buffer": "25%"})
@@ -278,7 +279,7 @@ class GeneratedOpenCodeConfigTests(unittest.TestCase):
     @patch.object(help_data.settings_store, "get", return_value=None)
     def test_generated_config_only_lists_models_on_the_preferred_plan(self, _get, _inventory):
         cfg = json.loads(help_data.build_opencode_config(
-            "203.0.113.10", "{from_test_user}", help_data._DEFAULT_PORTS,
+            "203.0.113.10", test_credentials.fixture("test_api_key"), help_data._DEFAULT_PORTS,
             {"llamacpp": ["local"]}, {}))
         self.assertEqual(set(cfg["provider"]["opencode"]["models"]),
                          {"payg-only", "shared"})

@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from llama_web.agents.agent_container import ContainerOpenCode, _ModelProxy
+from tools import test_credentials
 
 
 class AgentSessionModelTests(unittest.TestCase):
@@ -66,7 +67,7 @@ class AgentContainerTests(unittest.TestCase):
         task_dir = Path(self.tempdir.name) / 'task'
         task_dir.mkdir()
         (task_dir / 'opencode-skills').mkdir()
-        info = {'task_id': 'a' * 32, 'password': '{from_test_user}',
+        info = {'task_id': 'a' * 32, 'password': test_credentials.fixture("test_password"),
                 'opencode_config': {}}
         self.client._docker = Mock(side_effect=['', '127.0.0.1:43123'])
         with patch('llama_web.agents.agent_container.requests.get', return_value=Mock(ok=True)), \
