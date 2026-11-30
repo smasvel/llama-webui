@@ -248,8 +248,27 @@ def set_agentic_workflow_enabled(user_id: str, enabled: bool) -> bool:
 
 
 def delete_user(user_id: str) -> None:
+    """Remove a user and every owned row, including tables without a user FK.
+
+    Browser checks create temporary accounts in the live database; cleanup must
+    leave no chats, metrics, or history behind. Agent tables and credentials
+    cascade from `users`, but conversations and analytics tables do not.
+    """
     with _connect() as conn:
-        conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        with conn.transaction():
+            conn.execute("DELETE FROM messages WHERE conversation_id IN "
+                         "(SELECT id FROM conversations WHERE user_id = %s)", (user_id,))
+            conn.execute("DELETE FROM conversations WHERE user_id = %s", (user_id,))
+            for table, column in (
+                ("browse_history", "owner_id"),
+                ("memory_chunks", "user_id"),
+                ("quiz_decks", "user_id"),
+                ("request_metrics", "user_id"),
+                ("auth_events", "user_id"),
+                ("model_test_scenarios", "created_by"),
+            ):
+                conn.execute(f"DELETE FROM {table} WHERE {column} = %s", (user_id,))
+            conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
 
 
 def set_password(user_id: str, new_password: str) -> None:
